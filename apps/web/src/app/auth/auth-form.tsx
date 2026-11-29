@@ -1,8 +1,8 @@
 'use client';
 
 import { useActionState, useEffect, useRef, useState } from 'react';
-import posthog from 'posthog-js';
 import { buttonClass } from '@/components/ui';
+import { identifyPostHogUser, resetPostHogUser } from '@/lib/posthog';
 import type { AuthFlowParams } from '@/lib/return-to';
 import { sendOtpAction, signOutAction, verifyOtpAction, type AuthFormState } from './actions';
 
@@ -20,20 +20,16 @@ const initialState: AuthFormState = {
 const button = buttonClass('primary', 'lg', 'mt-3 w-full');
 const input = 'lm-input';
 const textButton = buttonClass('ghost', 'sm', '-mx-2 min-h-11');
-const posthogEnabled = Boolean(
-  process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN && process.env.NEXT_PUBLIC_POSTHOG_HOST,
-);
 
-/** Keeps browser events and exception reports associated with the authenticated Supabase user. */
-export function PostHogIdentity({ userId, email }: { userId: string; email: string | null }) {
+/** Associates browser events with the signed-in user's opaque id (never their email; ADR-011). */
+export function PostHogIdentity({ userId }: { userId: string }) {
   const previousUserId = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!posthogEnabled) return;
-    if (previousUserId.current && previousUserId.current !== userId) posthog.reset();
-    posthog.identify(userId, email ? { email } : undefined);
+    if (previousUserId.current && previousUserId.current !== userId) resetPostHogUser();
+    identifyPostHogUser(userId);
     previousUserId.current = userId;
-  }, [email, userId]);
+  }, [userId]);
 
   return null;
 }
@@ -41,7 +37,7 @@ export function PostHogIdentity({ userId, email }: { userId: string; email: stri
 /** Resets persisted browser identity before the server clears the authenticated session. */
 export function PostHogSignOutForm() {
   async function signOut() {
-    if (posthogEnabled) posthog.reset();
+    resetPostHogUser();
     await signOutAction();
   }
 

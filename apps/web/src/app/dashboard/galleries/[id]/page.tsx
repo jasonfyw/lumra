@@ -41,7 +41,7 @@ export default async function EditGalleryPage({ params }: { params: Promise<{ id
   }
   return (
     <>
-      <PostHogIdentity userId={user.userId} email={user.email} />
+      <PostHogIdentity userId={user.userId} />
       <GalleryEditor
         key={detail.id}
         initial={detail}

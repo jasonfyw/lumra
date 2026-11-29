@@ -49,7 +49,7 @@ export default async function DashboardPage({
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <PostHogIdentity userId={user.userId} email={user.email} />
+      <PostHogIdentity userId={user.userId} />
       <AppHeader
         actions={
           <>
