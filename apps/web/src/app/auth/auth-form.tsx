@@ -2,8 +2,9 @@
 
 import { useActionState, useEffect, useRef, useState } from 'react';
 import { buttonClass } from '@/components/ui';
+import { identifyPostHogUser, resetPostHogUser } from '@/lib/posthog';
 import type { AuthFlowParams } from '@/lib/return-to';
-import { sendOtpAction, verifyOtpAction, type AuthFormState } from './actions';
+import { sendOtpAction, signOutAction, verifyOtpAction, type AuthFormState } from './actions';
 
 /** Matches Supabase's per-address `max_frequency` (infra/supabase/config.toml). */
 const RESEND_COOLDOWN_S = 60;
@@ -19,6 +20,35 @@ const initialState: AuthFormState = {
 const button = buttonClass('primary', 'lg', 'mt-3 w-full');
 const input = 'lm-input';
 const textButton = buttonClass('ghost', 'sm', '-mx-2 min-h-11');
+
+/** Associates browser events with the signed-in user's opaque id (never their email; ADR-011). */
+export function PostHogIdentity({ userId }: { userId: string }) {
+  const previousUserId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (previousUserId.current && previousUserId.current !== userId) resetPostHogUser();
+    identifyPostHogUser(userId);
+    previousUserId.current = userId;
+  }, [userId]);
+
+  return null;
+}
+
+/** Resets persisted browser identity before the server clears the authenticated session. */
+export function PostHogSignOutForm() {
+  async function signOut() {
+    resetPostHogUser();
+    await signOutAction();
+  }
+
+  return (
+    <form action={signOut}>
+      <button type="submit" className={buttonClass('ghost')}>
+        Sign out
+      </button>
+    </form>
+  );
+}
 
 /**
  * Seconds left before another code may be requested: a proactive cooldown after a successful
