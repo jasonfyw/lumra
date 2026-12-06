@@ -80,6 +80,17 @@ token's ≤ 5 min expiry.
 **Symptoms:** recipients see broken images (gateway 403 `revoked` / 404) although the gallery page
 renders; or a changed password still serves media beyond ~1 min.
 
+**Gateway fixes need a Worker deploy.** No CI workflow deploys the Workers; merging to `main` only
+ships the web app (Vercel). After merging a change under `apps/media-gateway`, `apps/worker` or a
+package they bundle (`packages/tokens`, …), deploy by hand
+(`pnpm --filter @lumra/media-gateway exec wrangler deploy --env production --var COMMIT_SHA:$(git rev-parse HEAD)`)
+and confirm `GET https://media.lumra.photos/health` reports that commit. Example: the "missing
+document allows" fix (ADR-001) sat undeployed on the gateway, so first publishes still 404'd for
+~60 s. The recipient page re-mints and retries a failed preview with back-off
+(`PUBLIC_GALLERY.imageRetryDelaysMs`, ~67 s total), so short propagation windows (a password change
+reaching KV, a transient 503) heal without a reload; a gallery that stays blank beyond that is a
+real denial — check the gateway's `media request denied` log `reason`.
+
 1. Check the outbox: `select event_name, attempt_count, last_error, available_at from job_outbox
 where aggregate_id = '<gallery id>' and processed_at is null;` and the DLQ for
    `gallery.access_changed` messages (see below).

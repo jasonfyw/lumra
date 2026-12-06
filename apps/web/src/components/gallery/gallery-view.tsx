@@ -16,6 +16,8 @@ export interface GalleryViewProps {
   onLightboxIndexChange?(index: number | null): void;
   /** Actions rendered in the hero (the live page passes "Download all"). */
   heroActions?: ReactNode;
+  /** Called with an item's id when any of its images (hero, tile, lightbox) fails to load. */
+  onImageError?(id: string): void;
 }
 
 /**
@@ -31,6 +33,7 @@ export function GalleryView({
   onVisibleItemsChange,
   onLightboxIndexChange,
   heroActions,
+  onImageError,
 }: GalleryViewProps) {
   const gridRef = useRef<JustifiedGridHandle>(null);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -57,7 +60,12 @@ export function GalleryView({
   return (
     <>
       <div inert={open}>
-        <GalleryHero gallery={gallery} items={items} actions={heroActions} />
+        <GalleryHero
+          gallery={gallery}
+          items={items}
+          actions={heroActions}
+          onImageError={onImageError}
+        />
         <main className="mx-auto w-full max-w-[var(--content-max)] px-1 pb-10 sm:px-8">
           {items.length > 0 ? (
             <JustifiedGrid
@@ -65,6 +73,7 @@ export function GalleryView({
               items={items}
               onOpen={setOpenIndex}
               onVisibleItemsChange={onVisibleItemsChange}
+              onImageError={onImageError}
             />
           ) : (
             <p className="lm-title-display-sm px-3 py-24 text-center text-[var(--color-ink-muted)]">
@@ -79,7 +88,13 @@ export function GalleryView({
         ) : null}
       </div>
       {open ? (
-        <Lightbox items={items} index={openIndex} onIndexChange={setOpenIndex} onClose={close} />
+        <Lightbox
+          items={items}
+          index={openIndex}
+          onIndexChange={setOpenIndex}
+          onClose={close}
+          onImageError={onImageError}
+        />
       ) : null}
     </>
   );
