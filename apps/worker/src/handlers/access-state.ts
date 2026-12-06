@@ -11,8 +11,9 @@ import type { Logger } from '../log';
  * gallery and rewrites `gallery:{id}` in the `ACCESS_STATE` namespace the media gateway reads.
  *
  * Idempotent and order-independent: every run writes the *current* DB state, so duplicate or
- * reordered deliveries converge on the same document. Drafts write nothing (a missing document
- * already fails closed at the gateway); deleted or vanished galleries write a tombstone.
+ * reordered deliveries converge on the same document. Drafts write nothing (recipients can't
+ * mint tokens for drafts; a missing document means "no restriction" at the gateway); deleted or
+ * vanished galleries write a tombstone.
  */
 export interface AccessStateDeps {
   repo: AccessStateRepository;

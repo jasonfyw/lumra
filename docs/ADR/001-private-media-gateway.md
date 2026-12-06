@@ -1,7 +1,8 @@
 # 001. Private media gateway vs presigned GETs
 
 Status: Accepted · Date: 2026-11-05 · Task: T20 · Amended 2026-11-13 by ADR-008 (no delivery metering) ·
-Amended 2026-11-15 by jasonfyw/lumra#83 (custom domain + edge cache)
+Amended 2026-11-15 by jasonfyw/lumra#83 (custom domain + edge cache) ·
+Amended 2026-12-06 (missing KV document no longer denies; see **Missing document**)
 
 ## Context
 
@@ -28,7 +29,7 @@ It emits no usage events and has no queue binding (ADR-008; it used to send one 
 per byte-bearing response). `deliverySuspended` means billing suspension only.
 
 Authorization always completes before any edge-cache lookup or R2 read. Every denial is a generic `401` (token), `403`
-(revoked/expired/suspended), `404` (deleted/missing) or `503` (state unavailable) with
+(revoked/expired/suspended), `404` (deleted tombstone, missing object) or `503` (state unavailable) with
 `Cache-Control: no-store` and no detail in the body; reasons go to structured logs only, never tokens.
 
 ### Tokens: HMAC-SHA256 compact JWS with `kid` rotation (`@lumra/tokens`)
@@ -69,7 +70,7 @@ deliverySuspended, updatedAt}` stored as JSON in KV namespace `ACCESS_STATE`, ke
   needs no Cloudflare API token. Worker and gateway must bind the **same** namespace id.
 - The gateway reads through `createKvGalleryAccessStore`: an in-isolate memo of at most 5 s (clamped in
   code), errors never memoized. A KV error or schema-invalid document → `503` (fail closed); a missing
-  document → `404`. Any `access_version` mismatch (lower = revoked, higher = KV lagging) → `403`.
+  document → **allowed** (see below). Any `access_version` mismatch (lower = revoked, higher = KV lagging) → `403`.
 - **KV propagation caveat:** KV is eventually consistent across locations; a write is visible immediately
   at the writing location but may take up to ~60 s to reach other edge locations' caches. The effective
   revocation bound for an already-issued token is therefore "≤ 5 s memo + KV propagation", and never longer
@@ -77,6 +78,19 @@ deliverySuspended, updatedAt}` stored as JSON in KV namespace `ACCESS_STATE`, ke
   minting endpoint checks Postgres directly. If strict seconds-level global revocation becomes a requirement,
   swap the `GalleryAccessStore` implementation for a Durable Object (strongly consistent) — the interface
   is unchanged.
+- **Missing document (amended 2026-12-06).** The KV document mirrors _restrictions_ only (tombstone,
+  `access_version`, expiry, suspension); whether a gallery is published is enforced against Postgres
+  when the web app mints a token, and tokens are never minted for drafts. The gateway used to treat a
+  missing document as `404`, which broke every first publish: drafts have no document, the owner's
+  editor thumbnails (allowed without one) read the key at the owner's location while the gallery is a
+  draft, and **KV caches negative lookups per location for its `cacheTtl` (default 60 s)**. So after
+  publish the recipient gallery's previews, cover and downloads 404'd until the outbox relay had
+  written the document _and_ the cached "missing" answer had expired — blank tiles for 1–2 minutes.
+  Now `evaluateGalleryAccess` allows a verified token when no document exists. Revocation is
+  unchanged once a document is visible (it is written on every restriction), and a token is still
+  bounded by its ≤ 5 min lifetime. Consequence: if the worker and gateway were bound to _different_
+  namespaces (the T38 setup pitfall), media would be served but revocations not enforced at the
+  gateway (minting still checks Postgres) — keep the ids identical in both `wrangler.jsonc` files.
 
 ### Token minting strategy (T16/T20)
 
@@ -107,9 +121,9 @@ deliverySuspended, updatedAt}` stored as JSON in KV namespace `ACCESS_STATE`, ke
   `scope: 'owner'` and the current `access_version`. It is minted only after the request has been
   authorized as the gallery's owner in Postgres (signed-in Supabase user, `owner_id` match, live
   gallery); every other caller gets the editor's 401/concealed 404 and no URLs.
-- The gateway applies the normal rule to owner previews with two relaxations
-  (`evaluateGalleryAccess(…, { ownerPreview: true })`): a **missing** KV document is allowed (drafts
-  never get one), and **expiry** is ignored (the creator still manages an expired gallery). A
+- The gateway applies the normal rule to owner previews with one relaxation
+  (`evaluateGalleryAccess(…, { ownerPreview: true })`): **expiry** is ignored (the creator still manages an expired gallery). A missing KV document (drafts never get one) is
+  allowed for every token (see **Missing document**). A
   tombstone (deleted), any `access_version` mismatch and `deliverySuspended` deny owner previews too.
   `scope` exists only on `preview` claims, so originals and archives are unaffected.
 - Bounded exposure: a leaked owner token is one derivative of one item for ≤ 5 min, the same as any

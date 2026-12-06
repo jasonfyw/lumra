@@ -66,13 +66,16 @@ suspension, delete) calls `enqueueAccessStateSync` in the same transaction → `
 `gallery.access_changed` → worker relay → `lumra-jobs-<env>` → handler
 `apps/worker/src/handlers/access-state.ts` re-reads the gallery (+ owner billing) from Postgres
 and writes `gallery:{id}` in the `ACCESS_STATE` KV namespace. `gallery.delete` writes a tombstone
-(`deleted: true` → gateway 404). Drafts write nothing (missing doc → gateway 404). Handler is
+(`deleted: true` → gateway 404). Drafts write nothing (missing doc → no restriction: the gateway serves any verified token, since
+publication is checked at mint time — ADR-001 "Missing document"). Handler is
 idempotent: duplicates/reordering converge on the current DB state.
 
 **Setup (T38):** create the namespace once per env (`wrangler kv namespace create
 lumra-access-state-<env>`) and put the **same** `id` under `ACCESS_STATE` in both
 `apps/worker/wrangler.jsonc` and `apps/media-gateway/wrangler.jsonc`. Without explicit ids
-wrangler auto-provisions a separate namespace per Worker and the gateway 404s everything.
+wrangler auto-provisions a separate namespace per Worker: the gateway then never sees a document,
+so it serves valid tokens but cannot enforce revocation, expiry, suspension or deletion before the
+token's ≤ 5 min expiry.
 
 **Symptoms:** recipients see broken images (gateway 403 `revoked` / 404) although the gallery page
 renders; or a changed password still serves media beyond ~1 min.

@@ -85,7 +85,9 @@ describe('createKvGalleryAccessStore', () => {
 describe('evaluateGalleryAccess', () => {
   const now = new Date('2026-11-05T12:00:00Z');
   it.each([
-    [null, 2, 'not_found'],
+    // No document yet (just published, KV write or its negative cache still in flight):
+    // publication was checked against Postgres at mint time, so nothing restricts it.
+    [null, 2, 'allow'],
     [{ ...state, deleted: true }, 2, 'not_found'],
     [state, 1, 'revoked'],
     [state, 3, 'revoked'],
@@ -98,7 +100,7 @@ describe('evaluateGalleryAccess', () => {
   });
 
   it.each([
-    // Drafts have no KV document: owner previews still load.
+    // Drafts have no KV document: owner previews load (as does everything without one).
     [null, 2, 'allow'],
     // Deletion, revocation and billing suspension apply to the owner too.
     [{ ...state, deleted: true }, 2, 'not_found'],
