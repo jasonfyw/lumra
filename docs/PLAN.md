@@ -2,7 +2,7 @@
 
 Derived from [`PRD.md`](./PRD.md) v1.0. Task IDs (T01–T40) match PRD §14 so issues, PRs and ADRs can cross-reference them. This file is the canonical task list; `node scripts/create-github-issues.mjs` mirrors it into GitHub issues (one epic per phase, tasks as sub-issues). Update this file when scope changes.
 
-**Status:** T01 scaffold landed (monorepo, tooling, CI, env validators, route stubs, Worker skeletons). Remaining T01 follow-up: Vercel project + preview deploys (shared with T03).
+**Status (as of 2026-12-06, inferred from merged PRs and code, not a formal sign-off):** shipped — T01, T02, T04–T21 and T22–T33 (T13's R2-orphan reconciler is still a reserved nightly cron; T26's per-gallery analytics endpoint and counters exist, but the dashboard list still returns `views`/`downloads` as 0, see the `TODO(T26)` in `apps/web/src/lib/galleries.ts`). T03 is deployed (production on Vercel) but its Lighthouse/preview-per-PR criteria are unverified. Partial — T34 (only gateway rows are automated, `apps/media-gateway/src/gateway.test.ts`). Not started — T35–T40 (`tests/performance` is a placeholder; staging/production smoke and launch gate). Since the PRD: ADR-008 removed delivery metering/billing, ADR-009 set rate v2, ADR-010 short gallery slugs, ADR-011 PostHog creator analytics.
 
 **Ground rules (PRD §13–14):** one task = one bounded PR with tests + docs; contracts/schema change first; every state-changing endpoint gets an authorization test; every metered action gets ledger coverage; no media bytes through Vercel; no video in v1; T20 (secure gateway) must ship before anything is publicly previewable.
 
@@ -53,6 +53,10 @@ Shared code lives in `packages/*` so the web app, gateway and worker never dupli
 | ADR-004 | Billing rating & Stripe mapping         | Internal append-only `usage_ledger` authoritative; Stripe Billing Meter for storage GB-month (delivery removed, ADR-008), exported daily, idempotency keys  | T27/T31                |
 | ADR-005 | RLS & guest claim security              | Owner RLS on browser-readable tables; guest + billing + gateway tables service-only; claim requires guest cookie hash + verified session in one transaction | T02/T07                |
 | ADR-007 | DB access layer                         | SQL-first migrations (Supabase CLI) + Drizzle as a typed query builder over the same schema (schema introspected, not generated migrations)                 | T02                    |
+| ADR-008 | Remove delivery from pricing            | **Accepted:** no delivery metering/caps; Pro = $2 + storage overage only                                                                                    | T27–T33                |
+| ADR-009 | Pro storage overage rate v2             | **Accepted:** $0.05/GB-month                                                                                                                                | T27–T31                |
+| ADR-010 | Short gallery slugs                     | **Accepted:** 8-char slugs                                                                                                                                  | FR-G01                 |
+| ADR-011 | PostHog creator analytics               | **Accepted:** explicit named events only; no autocapture/replay; viewers not tracked                                                                        | FR-N02                 |
 
 ## 3. Epics & tasks
 

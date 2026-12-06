@@ -70,8 +70,10 @@ the guest capability cookie of the session that owns the draft. It runs as one t
 - **UI:** `PublishButton` (`apps/web/src/components/publish-button.tsx`) is meant to be mounted by
   the draft screens (`/new` in T06, the editor in T15). A signed-out guest goes to
   `/auth?intent=publish&galleryId=…&returnTo=…`. After sign-in, `/auth` runs `ClaimDraft` and
-  returns to `returnTo`. A signed-in user with a guest draft claims it directly. The publish call
-  is `TODO(T16)`.
+  returns to `returnTo`. A signed-in user with a guest draft claims it directly. Publishing itself is
+  `POST /api/v1/galleries/{id}/publish`, called when the owner presses Publish. After the claim,
+  `/auth` only returns to `returnTo`, so the user presses Publish again (a `TODO(T16)` in
+  `claim-draft.tsx` notes the endpoint now exists and could be chained).
 - **Interrupted auth (FR-A04):** if the link or code is used in a browser without the guest
   cookie, `/auth` shows "Return to the browser where you started to finish publishing." Nothing
   transfers by draft id alone. The user then presses Publish again in the original browser.
@@ -83,7 +85,8 @@ the guest capability cookie of the session that owns the draft. It runs as one t
   (`@lumra/contracts` `encodeKeysetCursor`); `limit` is 1–100 (default 25). Each row has
   `status` (draft, published or computed expired), `itemCount` (non-deleted media), `storedBytes`
   (originals in `uploaded|processing|ready` plus variants of non-deleted media), and `views` and
-  `downloads`, which stay 0 until T26.
+  `downloads`, which the list currently returns as 0 (`TODO(T26)` in `apps/web/src/lib/galleries.ts`).
+  Per-gallery counters are served by `GET /api/v1/galleries/{id}/analytics`.
 - `POST /api/v1/galleries {title?}` defaults the title to "Untitled gallery", uses a random
   `generateSlug()`, and enforces the Free cap of 2 active galleries (403 `quota_exceeded`), with
   the cap checked under a profile row lock. With `Idempotency-Key`, the gallery id is
