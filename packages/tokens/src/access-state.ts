@@ -8,7 +8,8 @@ import { galleryAccessStateSchema, type GalleryAccessState } from '@lumra/contra
  * into Cloudflare KV (`ACCESS_STATE` namespace, key `gallery:{id}`) with
  * `writeGalleryAccessState` on publish, password change/revocation, expiry change, delivery
  * suspension and deletion. The gateway reads it per request through a ≤5 s in-isolate memo
- * and fails closed when the read errors or the document is missing/invalid.
+ * and fails closed when the read errors or the document is invalid; a missing document means
+ * "no restriction mirrored yet" (see `evaluateGalleryAccess`).
  */
 export interface GalleryAccessStore {
   /** Returns null when no state exists. Throws when state cannot be determined. */
@@ -107,11 +108,19 @@ export type GalleryAccessDecision = 'allow' | 'not_found' | 'revoked' | 'expired
 /**
  * Pure authorization rule applied by the gateway after token verification.
  *
+ * A **missing** document allows the request (ADR-001 "Missing document"). The KV mirror only
+ * carries *restrictions* (tombstone, `access_version` bump, expiry, suspension); whether a gallery
+ * is published is enforced against Postgres when the web app mints the token. Treating "no
+ * document" as `not_found` made every freshly published gallery 404 at the gateway until the
+ * first `gallery.access_changed` write reached the viewer's location — and because KV caches
+ * negative lookups per location for ~60 s (primed by the owner's own editor thumbnails while the
+ * gallery was a draft), recipients saw blank photos for 1–2 minutes after publishing. KV errors
+ * and invalid documents still fail closed (503) in the store.
+ *
  * `ownerPreview` is set only for verified `preview` tokens with `scope: 'owner'`, which the web
  * app mints solely for the authenticated owner's editor (ADR-001 "Owner previews"). Those also
- * load while the gallery is a draft (drafts have no KV document) or expired, so the creator can
- * manage it. Deletion (tombstone), any `access_version` mismatch and delivery suspension deny
- * them exactly like recipient tokens.
+ * load while the gallery is expired, so the creator can manage it. Deletion (tombstone), any
+ * `access_version` mismatch and delivery suspension deny them exactly like recipient tokens.
  */
 export function evaluateGalleryAccess(
   state: GalleryAccessState | null,
@@ -120,7 +129,8 @@ export function evaluateGalleryAccess(
   options: { ownerPreview?: boolean } = {},
 ): GalleryAccessDecision {
   const owner = options.ownerPreview === true;
-  if (!state) return owner ? 'allow' : 'not_found';
+  // No restriction mirrored (yet): publication itself was checked at mint time.
+  if (!state) return 'allow';
   if (state.deleted) return 'not_found';
   // Any mismatch denies: lower = revoked (password change), higher = KV not yet updated.
   if (state.accessVersion !== tokenAccessVersion) return 'revoked';

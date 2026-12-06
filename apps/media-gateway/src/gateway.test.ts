@@ -245,10 +245,32 @@ describe('PRD §11: gallery access state', () => {
     await expectGenericFailure(await call(`/m/${t}`, { headers: { Range: 'bytes=100-199' } }), 404);
   });
 
-  it('missing access state → 404 (fail closed)', async () => {
+  it('missing access state (just published, KV not yet visible here) → served', async () => {
+    // Regression: recipients saw blank photos for 1–2 min after publishing. Tokens are minted
+    // only after Postgres says the gallery is published; KV only mirrors restrictions and its
+    // "no document" answer is cached per location for ~60 s (KV negative caching).
     setState(null);
-    await expectGenericFailure(await call(`/m/${await token()}`), 404);
-    r2Untouched();
+    for (const claims of [previewClaims, originalClaims, archiveClaims]) {
+      expect((await call(`/m/${await token(claims)}`)).status).toBe(200);
+    }
+  });
+
+  it('first publish: a negatively cached KV lookup does not blank the recipient gallery', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-05T12:00:00Z'));
+    // Draft: the owner's editor thumbnails read the (missing) document at this location.
+    setState(null);
+    const ownerThumb = await token({ ...previewClaims, scope: 'owner' } as MediaTokenInput);
+    expect((await call(`/m/${ownerThumb}`)).status).toBe(200);
+    // Published in Postgres; KV keeps answering "missing" here until the write propagates.
+    vi.setSystemTime(Date.now() + 1_000);
+    const recipient = await call(`/m/${await token()}`);
+    expect(recipient.status).toBe(200);
+    expect(new Uint8Array(await recipient.arrayBuffer())).toEqual(PREVIEW_BYTES);
+    // Once the document is visible, restrictions apply as usual.
+    setState({ ...baseState, accessVersion: 2 });
+    vi.setSystemTime(Date.now() + 5_000);
+    await expectGenericFailure(await call(`/m/${await token()}`), 403);
   });
 
   it('expired gallery → 403', async () => {
@@ -273,7 +295,7 @@ describe('PRD §11: gallery access state', () => {
   describe('owner-scoped previews (editor thumbnails)', () => {
     const ownerPreview: MediaTokenInput = { ...previewClaims, scope: 'owner' };
 
-    it('draft (no access state) → served to owner previews only', async () => {
+    it('draft (no access state) → served to owner previews', async () => {
       setState(null);
       const res = await call(`/m/${await token(ownerPreview)}`);
       expect(res.status).toBe(200);
@@ -300,11 +322,11 @@ describe('PRD §11: gallery access state', () => {
       r2Untouched();
     });
 
-    it('the owner scope exists only on previews: originals stay fail-closed for drafts', async () => {
-      setState(null);
+    it('the owner scope exists only on previews: originals keep the recipient expiry rule', async () => {
+      setState({ ...baseState, expiresAt: new Date(Date.now() - 1000).toISOString() });
       // `scope` is not part of the original-claims schema, so it is stripped when signing.
       const t = await token({ ...originalClaims, scope: 'owner' } as unknown as MediaTokenInput);
-      await expectGenericFailure(await call(`/m/${t}`), 404);
+      await expectGenericFailure(await call(`/m/${t}`), 403);
       r2Untouched();
     });
   });
@@ -618,7 +640,6 @@ describe('edge cache (jasonfyw/lumra#83)', () => {
       [{ ...baseState, deleted: true }, 404], // gallery deleted (tombstone)
       [{ ...baseState, expiresAt: '2026-11-05T11:00:00.000Z' }, 403], // expired
       [{ ...baseState, deliverySuspended: true }, 403], // billing suspension
-      [null, 404], // unpublished / missing state
     ];
     for (const [state, status] of denials) {
       setState(state);
