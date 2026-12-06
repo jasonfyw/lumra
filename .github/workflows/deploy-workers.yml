@@ -1,0 +1,142 @@
+name: Deploy Workers
+
+# Deploys the Cloudflare Workers (apps/media-gateway, apps/worker) to production when a merge to
+# main changes them or a package they bundle. Vercel deploys the web app on its own; before this
+# workflow the Workers were deployed by hand and fixes sat undeployed (see docs/RUNBOOKS.md).
+#
+# Needs the CLOUDFLARE_API_TOKEN secret (repository or `production` environment) with
+# "Workers Scripts: Edit" (plus the permissions wrangler needs for the bindings it manages:
+# Workers KV, Queues, Containers, Workers Routes / custom domains on lumra.photos).
+# The account id comes from each wrangler.jsonc. Worker secrets stay in Cloudflare.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which Worker to deploy
+        type: choice
+        options: [both, media-gateway, worker]
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      media-gateway: ${{ steps.pick.outputs.media-gateway }}
+      worker: ${{ steps.pick.outputs.worker }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'push'
+        with:
+          # Workspace deps of each Worker (package.json, transitively). packages/ui is web-only.
+          filters: |
+            media-gateway:
+              - apps/media-gateway/**
+              - packages/config/**
+              - packages/contracts/**
+              - packages/domain/**
+              - packages/media/**
+              - packages/observability/**
+              - packages/tokens/**
+              - pnpm-lock.yaml
+              - .github/workflows/deploy-workers.yml
+            worker:
+              - apps/worker/**
+              - apps/image-processor/**
+              - packages/billing/**
+              - packages/config/**
+              - packages/contracts/**
+              - packages/db/**
+              - packages/domain/**
+              - packages/media/**
+              - packages/observability/**
+              - packages/tokens/**
+              - pnpm-lock.yaml
+              - .github/workflows/deploy-workers.yml
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ inputs.target }}
+          GATEWAY_CHANGED: ${{ steps.filter.outputs.media-gateway }}
+          WORKER_CHANGED: ${{ steps.filter.outputs.worker }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            [ "$TARGET" = "both" ] || [ "$TARGET" = "media-gateway" ] && gw=true || gw=false
+            [ "$TARGET" = "both" ] || [ "$TARGET" = "worker" ] && wk=true || wk=false
+          else
+            gw="${GATEWAY_CHANGED:-false}"
+            wk="${WORKER_CHANGED:-false}"
+          fi
+          echo "media-gateway=$gw" >> "$GITHUB_OUTPUT"
+          echo "worker=$wk" >> "$GITHUB_OUTPUT"
+          echo "deploy media-gateway=$gw worker=$wk"
+
+  media-gateway:
+    needs: changes
+    if: needs.changes.outputs.media-gateway == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    # Never cancel a deploy mid-flight; queue the next one behind it.
+    concurrency:
+      group: deploy-media-gateway
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lumra/media-gateway typecheck
+      - run: pnpm --filter @lumra/media-gateway test
+      - name: wrangler deploy --env production
+        working-directory: apps/media-gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env production --var "COMMIT_SHA:$GITHUB_SHA"
+      - name: Check /health reports this commit
+        run: |
+          want="${GITHUB_SHA:0:12}"
+          for i in 1 2 3 4 5 6; do
+            got=$(curl -fsS https://media.lumra.photos/health | jq -r '.commit // empty' || true)
+            [ "$got" = "$want" ] && { echo "health ok: $got"; exit 0; }
+            echo "health commit '$got' != '$want', retrying"; sleep 10
+          done
+          echo "::error::media.lumra.photos/health did not report $want"; exit 1
+
+  worker:
+    needs: changes
+    if: needs.changes.outputs.worker == 'true'
+    runs-on: ubuntu-latest
+    # The container image (libvips + libheif built from source) makes this the slow one.
+    timeout-minutes: 45
+    environment: production
+    concurrency:
+      group: deploy-worker
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lumra/worker typecheck
+      - run: pnpm --filter @lumra/worker test
+      # The worker's Containers image copies apps/image-processor/dist (see wrangler.jsonc).
+      - run: pnpm --filter @lumra/image-processor build
+      - name: wrangler deploy --env production
+        working-directory: apps/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env production --var "COMMIT_SHA:$GITHUB_SHA"
