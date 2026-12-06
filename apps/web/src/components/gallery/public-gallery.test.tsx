@@ -1,8 +1,9 @@
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PUBLIC_GALLERY } from '@lumra/config';
 import type { PublicGalleryResponse, PublicMediaItem } from '@lumra/contracts';
 import { unlockErrorMessage } from '@/app/g/[slug]/password-gate';
+import { GalleryHero } from './gallery-hero';
 import { PublicGallery } from './public-gallery';
 
 const refresh = vi.fn();
@@ -117,6 +118,87 @@ describe('PublicGallery', () => {
     ).toBe(true);
   });
 
+  describe('failed images (blank gallery right after publish)', () => {
+    const mintCalls: string[][] = [];
+    beforeEach(() => {
+      mintCalls.length = 0;
+      let round = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body)) as { mediaIds: string[] };
+          mintCalls.push(body.mediaIds);
+          round++;
+          return json({
+            expiresAt: new Date(Date.now() + 300_000).toISOString(),
+            items: body.mediaIds.map((m) => ({
+              id: m,
+              variants: [{ width: 320, url: `/m/fresh-${round}-${m}` }],
+            })),
+            missing: [],
+          });
+        }),
+      );
+    });
+    const initial = (): PublicGalleryResponse => ({
+      gallery,
+      items: [ready(1, '/m/rejected'), ready(2, '/m/two')],
+      urlsExpireAt: new Date(Date.now() + 300_000).toISOString(),
+    });
+    const tileImg = (c: HTMLElement) => c.querySelector('[data-index="0"] img');
+    const heroImg = (c: HTMLElement) => c.querySelector('header img');
+
+    it('shows placeholders, then re-mints and retries instead of staying blank/broken', async () => {
+      const { container } = render(<PublicGallery slug="abcdefgh" initial={initial()} />);
+      // Hero cover is item 1 (first by upload order) and shows the rejected URL.
+      expect(heroImg(container)?.getAttribute('src')).toBe('/m/rejected');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(mintCalls).toEqual([]);
+
+      act(() => {
+        fireEvent.error(tileImg(container)!);
+        fireEvent.error(heroImg(container)!);
+      });
+      // Neutral placeholders, never a broken image or an invisible opacity-0 tile.
+      expect(tileImg(container)).toBeNull();
+      expect(container.querySelector('[data-testid="hero-placeholder"]')).not.toBeNull();
+      // Unaffected tile keeps its URL.
+      expect(container.querySelector('[data-index="1"] img')?.getAttribute('src')).toBe('/m/two');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PUBLIC_GALLERY.imageRetryDelaysMs[0] + 500);
+      });
+      // One re-mint for the failed item only (hero + tile errors coalesce).
+      expect(mintCalls).toEqual([[id(1)]]);
+      expect(tileImg(container)?.getAttribute('src')).toBe(`/m/fresh-1-${id(1)}`);
+      expect(heroImg(container)?.getAttribute('src')).toBe(`/m/fresh-1-${id(1)}`);
+    });
+
+    it('gives up after the configured retries and leaves a placeholder', async () => {
+      const delays = PUBLIC_GALLERY.imageRetryDelaysMs;
+      const { container } = render(<PublicGallery slug="abcdefgh" initial={initial()} />);
+      for (const delay of delays) {
+        act(() => {
+          fireEvent.error(tileImg(container)!);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delay + 500);
+        });
+      }
+      expect(mintCalls).toHaveLength(delays.length);
+      act(() => {
+        fireEvent.error(tileImg(container)!);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(mintCalls).toHaveLength(delays.length);
+      expect(tileImg(container)).toBeNull();
+    });
+  });
+
   it('refreshes the route when the gallery expires mid-visit', async () => {
     vi.stubGlobal(
       'fetch',
@@ -127,6 +209,40 @@ describe('PublicGallery', () => {
       await vi.advanceTimersByTimeAsync(PUBLIC_GALLERY.pollIntervalMs + 500);
     });
     expect(refresh).toHaveBeenCalled();
+  });
+});
+
+describe('GalleryHero', () => {
+  it('reports a cover that already failed before hydration (no onError event fires)', () => {
+    const proto = HTMLImageElement.prototype;
+    const complete = vi.spyOn(proto, 'complete', 'get').mockReturnValue(true);
+    const natural = vi.spyOn(proto, 'naturalWidth', 'get').mockReturnValue(0);
+    try {
+      const onImageError = vi.fn();
+      render(
+        <GalleryHero gallery={gallery} items={[ready(1, '/m/x')]} onImageError={onImageError} />,
+      );
+      expect(onImageError).toHaveBeenCalledWith(id(1));
+    } finally {
+      complete.mockRestore();
+      natural.mockRestore();
+    }
+  });
+
+  it('does not report a cover that loaded', () => {
+    const proto = HTMLImageElement.prototype;
+    const complete = vi.spyOn(proto, 'complete', 'get').mockReturnValue(true);
+    const natural = vi.spyOn(proto, 'naturalWidth', 'get').mockReturnValue(320);
+    try {
+      const onImageError = vi.fn();
+      render(
+        <GalleryHero gallery={gallery} items={[ready(1, '/m/x')]} onImageError={onImageError} />,
+      );
+      expect(onImageError).not.toHaveBeenCalled();
+    } finally {
+      complete.mockRestore();
+      natural.mockRestore();
+    }
   });
 });
 

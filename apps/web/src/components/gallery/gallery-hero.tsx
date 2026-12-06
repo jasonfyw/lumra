@@ -3,13 +3,15 @@ import type { PublicGallery, PublicMediaItem } from '@lumra/contracts';
 import type { ReactNode } from 'react';
 import { selectCover } from '@lumra/domain';
 import { Icon } from '@/components/ui';
-import { altText, responsiveImageFor } from './media';
+import { altText, imageFailed, responsiveImageFor } from './media';
 
 export interface GalleryHeroProps {
   gallery: Pick<PublicGallery, 'title' | 'coverMediaId'>;
   items: readonly PublicMediaItem[];
   /** Recipient actions shown beside the title (e.g. "Download all"). */
   actions?: ReactNode;
+  /** Called with the cover's id when its image fails to load (the page re-mints and retries). */
+  onImageError?(id: string): void;
 }
 
 /** Width used to choose the hero's fallback `src`; `srcset` lets the browser pick per screen. */
@@ -17,10 +19,10 @@ const HERO_SRC_WIDTH = 1280;
 
 /**
  * Hero cover + title (PRD §4 "Hero"). The cover is the creator's override when ready, else the
- * first ready photo by upload order (`selectCover`), else a neutral placeholder. Server-safe:
- * no hooks, no data fetching.
+ * first ready photo by upload order (`selectCover`), else a neutral placeholder. No hooks, no
+ * data fetching.
  */
-export function GalleryHero({ gallery, items, actions }: GalleryHeroProps) {
+export function GalleryHero({ gallery, items, actions, onImageError }: GalleryHeroProps) {
   const cover = selectCover(items, gallery.coverMediaId);
   const image = cover ? responsiveImageFor(cover, HERO_SRC_WIDTH) : null;
   const title = gallery.title.trim() || GALLERY_LIMITS.defaultTitle;
@@ -41,6 +43,11 @@ export function GalleryHero({ gallery, items, actions }: GalleryHeroProps) {
             alt={altText(cover)}
             fetchPriority="high"
             decoding="async"
+            // Server-rendered: a failure before hydration fires no React onError; check on mount.
+            ref={(el) => {
+              if (onImageError && imageFailed(el)) onImageError(cover.id);
+            }}
+            onError={onImageError ? () => onImageError(cover.id) : undefined}
             className="h-full w-full object-cover"
           />
         ) : (

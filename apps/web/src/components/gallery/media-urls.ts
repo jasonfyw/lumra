@@ -59,6 +59,23 @@ export function addDownloads(
   return { ...cache, downloads };
 }
 
+/**
+ * Forgets an item's preview URLs after its image failed to load, so the next `previewsNeeded`
+ * re-mints them. The tile shows its neutral placeholder meanwhile instead of a broken image.
+ */
+export function dropPreview(cache: MediaUrlCache, id: string): MediaUrlCache {
+  if (!cache.previews.has(id)) return cache;
+  const previews = new Map(cache.previews);
+  previews.delete(id);
+  return { ...cache, previews };
+}
+
+/** Delay before retry number `failures` (1-based) of a failed image, or null to give up. */
+export function imageRetryDelay(failures: number): number | null {
+  if (!Number.isSafeInteger(failures) || failures < 1) return null;
+  return PUBLIC_GALLERY.imageRetryDelaysMs[failures - 1] ?? null;
+}
+
 const isFresh = (entry: UrlEntry<unknown> | undefined, now: number) =>
   entry !== undefined && entry.expiresAt - now > PUBLIC_GALLERY.urlRefreshLeadMs;
 

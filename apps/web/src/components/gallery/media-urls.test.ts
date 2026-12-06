@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PUBLIC_GALLERY } from '@lumra/config';
 import type { PublicGalleryResponse, PublicMediaItem } from '@lumra/contracts';
 import {
   addDownloads,
@@ -6,6 +7,8 @@ import {
   cacheFromPayload,
   chunk,
   downloadNeeded,
+  dropPreview,
+  imageRetryDelay,
   previewsNeeded,
   withUrls,
 } from './media-urls';
@@ -67,5 +70,34 @@ describe('media URL cache', () => {
 
   it('chunks batches', () => {
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+
+  it('drops a failed preview so it is re-minted (blank gallery after publish)', () => {
+    const items = [item(1), item(2)];
+    let cache = addPreviews(
+      cacheFromPayload({ gallery: {} as never, items }, now),
+      [
+        { id: id(1), variants: v('/m/a') },
+        { id: id(2), variants: v('/m/b') },
+      ],
+      now + 300_000,
+    );
+    // A fresh URL is never re-minted on its own, even if the gateway rejected it.
+    expect(previewsNeeded(items, cache, [id(1), id(2)], now)).toEqual([]);
+    cache = dropPreview(cache, id(1));
+    expect(previewsNeeded(items, cache, [id(1), id(2)], now)).toEqual([id(1)]);
+    // The tile falls back to its placeholder instead of the rejected URL.
+    expect(withUrls(items, cache, now)[0]!.variants).toEqual([]);
+    expect(withUrls(items, cache, now)[1]!.variants).toEqual(v('/m/b'));
+    expect(dropPreview(cache, id(1))).toBe(cache);
+  });
+
+  it('backs off image retries for longer than the KV negative-cache window, then gives up', () => {
+    const delays = PUBLIC_GALLERY.imageRetryDelaysMs;
+    expect(imageRetryDelay(0)).toBeNull();
+    expect(imageRetryDelay(1)).toBe(delays[0]);
+    expect(imageRetryDelay(delays.length)).toBe(delays[delays.length - 1]);
+    expect(imageRetryDelay(delays.length + 1)).toBeNull();
+    expect(delays.reduce((sum, d) => sum + d, 0)).toBeGreaterThan(60_000);
   });
 });

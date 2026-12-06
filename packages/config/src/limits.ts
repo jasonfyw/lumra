@@ -143,6 +143,13 @@ export const PUBLIC_GALLERY = {
   urlRefreshLeadMs: 45_000,
   /** Client polling cadence while any item is still pending (PRD §14.2-3). */
   pollIntervalMs: 8_000,
+  /**
+   * Back-off before re-minting a preview whose image failed to load (gateway 401/403/404/503).
+   * One entry per retry; after the last the tile stays a neutral placeholder. Spans > 60 s so
+   * a gallery whose gateway access state is still propagating (KV negative cache, ADR-001)
+   * fills in without a manual reload.
+   */
+  imageRetryDelaysMs: [2_000, 5_000, 10_000, 20_000, 30_000],
   /** Gallery password session lifetime; also invalidated by any `access_version` bump. */
   sessionTtlMs: 12 * 60 * 60 * 1000,
   /** Upper bound on submitted password length (Argon2 input). */

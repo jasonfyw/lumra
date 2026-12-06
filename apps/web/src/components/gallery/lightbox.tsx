@@ -20,6 +20,8 @@ export interface LightboxProps {
   index: number;
   onIndexChange(index: number): void;
   onClose(): void;
+  /** Called with an item's id when its image fails to load (the page re-mints and retries). */
+  onImageError?(id: string): void;
 }
 
 /** Minimum horizontal travel (CSS px) for a swipe to navigate. */
@@ -49,7 +51,7 @@ function readViewport(): Viewport {
  * once the current image has loaded, and "Download original" for ready items. Never advances
  * on its own. Motion uses the duration tokens and is disabled by `prefers-reduced-motion`.
  */
-export function Lightbox({ items, index, onIndexChange, onClose }: LightboxProps) {
+export function Lightbox({ items, index, onIndexChange, onClose, onImageError }: LightboxProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const swipeStart = useRef<{ x: number; y: number; id: number } | null>(null);
@@ -207,6 +209,7 @@ export function Lightbox({ items, index, onIndexChange, onClose }: LightboxProps
             decoding="async"
             draggable={false}
             onLoad={() => setLoadedId(item.id)}
+            onError={onImageError ? () => onImageError(item.id) : undefined}
             className="block bg-[var(--color-night-raised)] object-contain opacity-0 transition-opacity duration-[var(--duration-slow)] ease-[var(--ease-standard)] data-[loaded]:opacity-100"
             data-loaded={loadedId === item.id ? '' : undefined}
             style={{ width: box.width, height: box.height }}

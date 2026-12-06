@@ -21,7 +21,7 @@ import {
   type Ref,
 } from 'react';
 import { Icon } from '@/components/ui';
-import { altText, devicePixelRatio, itemLabel, responsiveImageFor } from './media';
+import { altText, devicePixelRatio, imageFailed, itemLabel, responsiveImageFor } from './media';
 
 export interface JustifiedGridHandle {
   /**
@@ -42,6 +42,8 @@ export interface JustifiedGridProps {
    * changes. The public page uses it to mint gateway URLs for visible tiles only (ADR-001).
    */
   onVisibleItemsChange?(ids: string[]): void;
+  /** Called with an item's id when its tile image fails to load (the page re-mints and retries). */
+  onImageError?(id: string): void;
   ref?: Ref<JustifiedGridHandle>;
 }
 
@@ -68,6 +70,7 @@ export function JustifiedGrid({
   onOpen,
   label = 'Photos',
   onVisibleItemsChange,
+  onImageError,
   ref,
 }: JustifiedGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -208,6 +211,7 @@ export function JustifiedGrid({
               total={items.length}
               dpr={dpr}
               onOpen={onOpen}
+              onImageError={onImageError}
             />
           );
         })}
@@ -222,9 +226,10 @@ interface TileProps {
   total: number;
   dpr: number;
   onOpen(index: number): void;
+  onImageError?(id: string): void;
 }
 
-const Tile = memo(function Tile({ item, box, total, dpr, onOpen }: TileProps) {
+const Tile = memo(function Tile({ item, box, total, dpr, onOpen, onImageError }: TileProps) {
   const image = responsiveImageFor(item, box.width, dpr);
   return (
     <li
@@ -258,6 +263,11 @@ const Tile = memo(function Tile({ item, box, total, dpr, onOpen }: TileProps) {
             onLoad={(event) => {
               event.currentTarget.dataset.loaded = '';
             }}
+            // Without this a failed load leaves an invisible (opacity-0) image forever.
+            ref={(el) => {
+              if (onImageError && imageFailed(el)) onImageError(item.id);
+            }}
+            onError={onImageError ? () => onImageError(item.id) : undefined}
             className="block h-full w-full object-cover opacity-0 transition-opacity duration-[var(--duration-base)] ease-[var(--ease-standard)] data-[loaded]:opacity-100"
           />
         ) : (

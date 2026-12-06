@@ -17,6 +17,8 @@ import {
   cacheFromPayload,
   chunk,
   downloadNeeded,
+  dropPreview,
+  imageRetryDelay,
   previewsNeeded,
   withUrls,
   type MediaUrlCache,
@@ -37,6 +39,9 @@ const MINT_DEBOUNCE_MS = 120;
  * payload and keeps it live:
  * - mints preview URLs for tiles as they become visible (≤ 100 ids per `media-tokens` call) and
  *   a download URL for the item open in the lightbox (refreshed before it expires);
+ * - when a preview image fails to load (gateway 401/403/404/503, e.g. while a just-published
+ *   gallery's access state propagates), shows the neutral placeholder and re-mints that item's
+ *   URLs with back-off (`PUBLIC_GALLERY.imageRetryDelaysMs`) instead of a broken/blank image;
  * - while any item is pending, polls the public endpoint (statuses only, `?urls=0`) every
  *   `PUBLIC_GALLERY.pollIntervalMs` so placeholders fill in without a refresh (PRD §14.2-3);
  * - if the gallery becomes locked, expired or gone, refreshes the route so the server renders
@@ -57,6 +62,9 @@ export function PublicGallery({ slug, initial }: PublicGalleryProps) {
   const wanted = useRef(new Set<string>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastVisible = useRef<string[]>([]);
+  /** Image load failures per item id, and the pending re-mint timer for each. */
+  const imageFailures = useRef(new Map<string, number>());
+  const retryTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const api = `/api/v1/public/galleries/${encodeURIComponent(slug)}`;
 
   const handleGone = useCallback(
@@ -111,7 +119,14 @@ export function PublicGallery({ slug, initial }: PublicGalleryProps) {
         const ids = [...wanted.current];
         wanted.current.clear();
         const needed = previewsNeeded(itemsRef.current, cacheRef.current, ids, Date.now()).filter(
-          (id) => !inFlight.current.has(`preview:${id}`),
+          (id) =>
+            !inFlight.current.has(`preview:${id}`) &&
+            // Failed images wait for their back-off timer; exhausted ones stay placeholders.
+            !retryTimers.current.has(id) &&
+            !(
+              (imageFailures.current.get(id) ?? 0) > 0 &&
+              imageRetryDelay(imageFailures.current.get(id) ?? 0) === null
+            ),
         );
         void mint(needed, 'preview');
       }, MINT_DEBOUNCE_MS);
@@ -119,13 +134,40 @@ export function PublicGallery({ slug, initial }: PublicGalleryProps) {
     [mint],
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const retries = retryTimers.current;
+    return () => {
       // Reset too: React StrictMode re-runs effects, and a stale handle would block flushes.
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+      for (const handle of retries.values()) clearTimeout(handle);
+      retries.clear();
+    };
+  }, []);
+
+  /**
+   * An item's image failed to load. Its URLs are dropped right away (placeholder, never a broken
+   * image or an invisible tile) and re-minted after a back-off; the token is fresh, so a gateway
+   * denial that has since cleared (access state propagating, transient 503) recovers on its own.
+   */
+  const onImageError = useCallback(
+    (id: string) => {
+      if (retryTimers.current.has(id) || !cacheRef.current.previews.has(id)) return;
+      const failures = (imageFailures.current.get(id) ?? 0) + 1;
+      imageFailures.current.set(id, failures);
+      cacheRef.current = dropPreview(cacheRef.current, id);
+      setCache((current) => dropPreview(current, id));
+      const delay = imageRetryDelay(failures);
+      if (delay === null) return;
+      retryTimers.current.set(
+        id,
+        setTimeout(() => {
+          retryTimers.current.delete(id);
+          requestPreviews([id]);
+        }, delay),
+      );
     },
-    [],
+    [requestPreviews],
   );
 
   const onVisibleItemsChange = useCallback(
@@ -213,6 +255,7 @@ export function PublicGallery({ slug, initial }: PublicGalleryProps) {
       items={items}
       onVisibleItemsChange={onVisibleItemsChange}
       onLightboxIndexChange={setLightboxIndex}
+      onImageError={onImageError}
       heroActions={<DownloadAllButton slug={slug} readyCount={readyCount} />}
     />
   );
