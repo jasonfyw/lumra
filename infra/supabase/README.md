@@ -24,9 +24,14 @@ query-layer approach.
   - `20261105001000_rate_limits_and_upload_tracking.sql` (T06/T10): `rate_limit_buckets` +
     `rate_limit_hit()`/`prune_rate_limit_buckets()` (service-only), `release_guest_upload()`,
     `upload_sessions.guest_session_id`, `media.checksum_sha256`. See `docs/UPLOADS.md`.
+  - Later migrations (read the file headers for rollback notes): `20261105000400_media_orientation`,
+    `20261111000100_media_purge_pending_index` (T13), `20261111000200_archive_builds` (T24),
+    `20261113000100_billing_subscriptions` and `20261113000200_billing_export_alerts_invoices`
+    (T29–T33), `20261113000300_remove_delivery_billing` (ADR-008), `20261120000200_gallery_analytics`
+    (T26) and `20261120000300_user_display_name`. `ls infra/supabase/migrations` is authoritative.
 - `seed.sql`: synthetic local fixtures only (a demo creator, a draft and a guest draft).
 - DB tests live in `packages/db/test-db/` (Vitest + postgres.js against the local stack); route-level
-  upload/guest tests in `apps/web/test-db/`. `pnpm test:db` runs both.
+  upload/guest tests in `apps/web/test-db/`. `pnpm test:db` runs those plus the worker suite (`apps/worker/test-db/`). The `db.yml` workflow runs it on PRs that touch database code.
 
 ## Commands
 
