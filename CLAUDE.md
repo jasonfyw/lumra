@@ -33,7 +33,7 @@ pnpm --filter @lumra/web dev
 pnpm dlx supabase@latest start --workdir infra   # local Postgres/Auth; see infra/supabase/README.md
 ```
 
-CI: `ci.yml` (format, lint, typecheck, test, build) on every PR; `db.yml` (`pnpm test:db`) and `image-processor.yml` only when their paths change; `e2e.yml` is manual (`workflow_dispatch`), so run `pnpm e2e` locally before a PR that touches UI or upload flows. Squash-merge into `main`. The PR template (`.github/pull_request_template.md`) carries the definition of done.
+CI: `ci.yml` (format, lint, typecheck, test, build) on every PR; `db.yml` (`pnpm test:db`) and `image-processor.yml` only when their paths change; `e2e.yml` is manual (`workflow_dispatch`), so run `pnpm e2e` locally before a PR that touches UI or upload flows. Squash-merge into `main`. On merge, Vercel deploys the web app and `deploy-workers.yml` deploys `apps/media-gateway` / `apps/worker` to production when they (or a package they bundle) changed; it can also be run by hand (`workflow_dispatch`). The PR template (`.github/pull_request_template.md`) carries the definition of done.
 
 ## Conventions
 

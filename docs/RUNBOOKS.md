@@ -80,11 +80,13 @@ token's ≤ 5 min expiry.
 **Symptoms:** recipients see broken images (gateway 403 `revoked` / 404) although the gallery page
 renders; or a changed password still serves media beyond ~1 min.
 
-**Gateway fixes need a Worker deploy.** No CI workflow deploys the Workers; merging to `main` only
-ships the web app (Vercel). After merging a change under `apps/media-gateway`, `apps/worker` or a
-package they bundle (`packages/tokens`, …), deploy by hand
-(`pnpm --filter @lumra/media-gateway exec wrangler deploy --env production --var COMMIT_SHA:$(git rev-parse HEAD)`)
-and confirm `GET https://media.lumra.photos/health` reports that commit. Example: the "missing
+**Gateway fixes need a Worker deploy.** `.github/workflows/deploy-workers.yml` deploys
+`apps/media-gateway` and `apps/worker` to production on every merge to `main` that touches them or
+a package they bundle (`packages/tokens`, …), then checks that `GET https://media.lumra.photos/health`
+reports the merged commit. Check the run in GitHub Actions after merging a Worker change; if it
+failed or was skipped, re-run it with **Run workflow** (pick the Worker) or deploy by hand
+(`pnpm --filter @lumra/media-gateway exec wrangler deploy --env production --var COMMIT_SHA:$(git rev-parse HEAD)`).
+It needs the `CLOUDFLARE_API_TOKEN` secret (repository or `production` environment). Example: the "missing
 document allows" fix (ADR-001) sat undeployed on the gateway, so first publishes still 404'd for
 ~60 s. The recipient page re-mints and retries a failed preview with back-off
 (`PUBLIC_GALLERY.imageRetryDelaysMs`, ~67 s total), so short propagation windows (a password change
@@ -455,6 +457,6 @@ require Sentry env.
    `withSentry` from `@sentry/cloudflare` (needs the `nodejs_compat` flag, already set).
 4. Worker source maps: `wrangler deploy --outdir dist --upload-source-maps --var COMMIT_SHA:$SHA`, then
    `npx @sentry/cli sourcemaps upload --org $SENTRY_ORG --project $SENTRY_PROJECT --release $SHA dist`
-   (only when `SENTRY_AUTH_TOKEN` is set). Wire into the deploy workflow in T38.
+   (only when `SENTRY_AUTH_TOKEN` is set). Not yet wired into `deploy-workers.yml` (T38).
 5. Verify (T04 acceptance): trigger a test error in each runtime in staging and confirm the
    event shows the `requestId` tag and contains no tokens, emails or full IPs.
