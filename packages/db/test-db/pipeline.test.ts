@@ -178,6 +178,55 @@ describe('media pipeline repository', () => {
     expect(await repo.markProcessing(mediaId)).toBe(false);
   });
 
+  it('requeueStuck re-enqueues stale media whose message was lost, then fails it after maxRequeues', async () => {
+    const repo = createMediaPipelineRepository(sql);
+    const stale = await seedMedia('processing');
+    const fresh = await seedMedia('processing');
+    const unpublished = await seedMedia('uploaded');
+    const seedOutbox = async (mediaId: string, processed: boolean) => {
+      const [o] = await sql<{ id: string }[]>`
+        insert into public.job_outbox (event_name, aggregate_id, dedupe_key, processed_at)
+        values ('media.uploaded', ${mediaId}, ${`media.uploaded:${mediaId}`},
+                ${processed ? new Date() : null})
+        returning id`;
+      outboxIds.push(o!.id);
+      return o!.id;
+    };
+    const staleOutbox = await seedOutbox(stale.mediaId, true);
+    await seedOutbox(fresh.mediaId, true);
+    await seedOutbox(unpublished.mediaId, false);
+    await sql`alter table public.media disable trigger media_set_updated_at`.catch(() => {});
+    await sql`update public.media set updated_at = now() - interval '2 hours' where id = ${stale.mediaId}`;
+    await sql`alter table public.media enable trigger media_set_updated_at`.catch(() => {});
+    const input = { staleBefore: new Date(Date.now() - 30 * 60_000), maxRequeues: 2, limit: 50 };
+
+    // Scoped to this test's rows: only the stale media with a published outbox row is touched.
+    const first = await repo.requeueStuck(input);
+    expect(first.requeued).toBeGreaterThanOrEqual(1);
+    const [row] =
+      await sql`select processed_at, attempt_count from public.job_outbox where id = ${staleOutbox}`;
+    expect(row).toMatchObject({ processed_at: null, attempt_count: 1 });
+    const [fresh1] =
+      await sql`select processed_at from public.job_outbox where dedupe_key = ${`media.uploaded:${fresh.mediaId}`}`;
+    expect(fresh1!.processed_at).not.toBeNull();
+
+    // Pretend the relay published it again and it is still stuck; second requeue, then fail.
+    for (const expectedAttempts of [2]) {
+      await sql`update public.job_outbox set processed_at = now() where id = ${staleOutbox}`;
+      await repo.requeueStuck(input);
+      const [r] = await sql`select attempt_count from public.job_outbox where id = ${staleOutbox}`;
+      expect(r!.attempt_count).toBe(expectedAttempts);
+    }
+    await sql`update public.job_outbox set processed_at = now() where id = ${staleOutbox}`;
+    const last = await repo.requeueStuck(input);
+    expect(last.failed).toBeGreaterThanOrEqual(1);
+    const [m] =
+      await sql`select status, failure_code from public.media where id = ${stale.mediaId}`;
+    expect(m).toMatchObject({ status: 'failed', failure_code: 'processing_timeout' });
+    const [still] = await sql`select status from public.media where id = ${fresh.mediaId}`;
+    expect(still!.status).toBe('processing');
+  });
+
   it('rejects orientation values outside 1–8 (migration CHECK)', async () => {
     const { mediaId } = await seedMedia();
     await expect(

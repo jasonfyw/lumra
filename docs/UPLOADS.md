@@ -205,6 +205,9 @@ mounts the same component with `mode="owner"`.
 - **States.** `queued → uploading → uploaded → processing → ready`, plus recoverable `failed`,
   `cancelled` and `removed` (PRD §4). `awaiting_file` is the resume state after a reload: the
   engine knows the intent and completed parts but needs the user to reselect the `File`.
+  Server side, media left in `uploaded`/`processing` for over 30 minutes (lost queue message) is
+  re-enqueued by the 15-minute reconciler and failed as `processing_timeout` after 5 re-enqueues
+  (docs/RUNBOOKS.md).
 - **Pre-check (FR-M08).** `precheckFile` (extension, ≤ 50 MB, magic bytes of the first 256 KiB)
   runs before any request. Rejections come back from `addFiles` with user-facing text
   (`messages.ts`). Duplicate picks (same name, size and `lastModified`) are skipped.

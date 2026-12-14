@@ -251,3 +251,17 @@ export const STORAGE_ESTIMATE = {
   derivativeOverheadBps: 2_500,
   derivativePerItemBytes: 100_000,
 } as const;
+
+/** Stuck-media reconciler (T13 "re-enqueue media stuck in processing"; docs/RUNBOOKS.md). */
+export const MEDIA_RECONCILE = {
+  /**
+   * Media left in `uploaded`/`processing` this long is stuck: a normal job takes seconds, and
+   * every worker retry (`markProcessing`) refreshes `updated_at`. Must exceed the job deadline
+   * plus the longest retry back-off (15 min) so live retries are never re-enqueued.
+   */
+  staleAfterMs: 30 * 60 * 1000,
+  /** Re-enqueues per media before it is failed as `processing_timeout`. */
+  maxRequeues: 5,
+  /** Media handled per sweep run; the rest is picked up 15 minutes later. */
+  batch: 200,
+} as const;
