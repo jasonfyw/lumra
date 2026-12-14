@@ -135,7 +135,10 @@ export async function sendOtpAction(
   });
   if (error) {
     const limit = classifySupabaseRateLimit(error);
-    log.warn('otp send failed', {
+    // 5xx / unexpected_failure = Supabase could not hand the mail to SMTP (bad key, unverified
+    // sender domain): our side, not the address. Log at error level so it is alertable.
+    const serverSide = !limit && (error.status === undefined || error.status >= 500);
+    (serverSide ? log.error : log.warn)('otp send failed', {
       status: error.status,
       code: error.code,
       ...(limit && { limitScope: limit.scope, retryAfterSeconds: limit.retryAfterSeconds }),
@@ -145,7 +148,9 @@ export async function sendOtpAction(
       email: email.data,
       error: limit
         ? formatRateLimit(limit)
-        : 'We couldn’t send the email. Check the address and try again.',
+        : serverSide
+          ? 'We couldn’t send the sign-in email because of a problem on our side. Please try again in a few minutes.'
+          : 'We couldn’t send the email. Check the address and try again.',
       notice: null,
       retryAfterSeconds: limit?.retryAfterSeconds ?? null,
     };

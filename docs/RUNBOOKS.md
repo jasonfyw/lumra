@@ -23,7 +23,13 @@ the manual QA script.
   still using Supabase's default templates. Run `node scripts/supabase-apply-email-templates.mjs` (AUTH.md).
 - Sign-in emails not arriving or rate-limited: check Supabase Auth → SMTP (Resend, `smtp.resend.com`:465,
   user `resend`, sender `noreply@lumra.photos`) and the Resend dashboard → Logs. The SMTP key is a
-  separate Resend API key from the Worker's `RESEND_API_KEY`.
+  separate Resend API key from the Worker's `RESEND_API_KEY`. Supabase Auth logs (Logs → Auth, or
+  `query_logs` source `auth_logs`) show the SMTP error on `POST /otp` with status 500
+  `unexpected_failure`; the web app logs `otp send failed` (error level) and tells the user the
+  problem is on our side. `550 The associated domain with your API key is not verified` means the
+  SMTP key is restricted to a domain that is not verified in Resend or does not match the sender:
+  create a new key (Sending access, domain `lumra.photos`, which must show Verified) and paste it
+  in Supabase Auth → SMTP settings → password.
 - Claims refused: grep logs for `guest claim refused` and its `reason`
   (`no_capability` = a different browser, `session_expired`, `capability_mismatch`). The client
   always sees a 404.
