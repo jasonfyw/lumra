@@ -59,6 +59,19 @@ export interface MediaPipelineRepository {
    */
   complete(input: CompleteProcessingInput): Promise<CompleteProcessingResult>;
   /** Marks `failed` with `failure_code` unless the row is deleted or already terminal. */
+  /**
+   * Stuck-media reconciler. Media still `uploaded`/`processing` with `updated_at < staleBefore`
+   * (live, not deleted) whose `media.uploaded` outbox row was already published has lost its
+   * queue message (DLQ'd after retries, dropped). Each such media's outbox row is reset
+   * (`processed_at = null`, `available_at = now()`, `attempt_count + 1`) so the relay publishes
+   * it again; once `attempt_count >= maxRequeues` the media is failed as `processing_timeout`
+   * instead. Idempotent and safe to run concurrently (`SKIP LOCKED`); the consumer is idempotent.
+   */
+  requeueStuck(input: {
+    staleBefore: Date;
+    maxRequeues: number;
+    limit: number;
+  }): Promise<{ requeued: number; failed: number }>;
   markFailed(mediaId: string, code: MediaRejectionCode): Promise<boolean>;
 }
 
@@ -167,6 +180,40 @@ export function createMediaPipelineRepository(sql: postgres.Sql): MediaPipelineR
             failure_code = null
           where id = ${input.mediaId}`;
         return { status: 'committed', staleObjectKeys };
+      });
+    },
+
+    async requeueStuck({ staleBefore, maxRequeues, limit }) {
+      return sql.begin(async (tx) => {
+        const stuck = await tx<{ id: string; outbox_id: string; attempt_count: number }[]>`
+          select m.id, o.id as outbox_id, o.attempt_count
+          from public.media m
+          join public.galleries g on g.id = m.gallery_id
+          join public.job_outbox o on o.dedupe_key = 'media.uploaded:' || m.id::text
+          where m.status in ('uploaded', 'processing')
+            and m.deleted_at is null
+            and g.deleted_at is null
+            and m.updated_at < ${staleBefore}
+            and o.processed_at is not null
+          order by m.updated_at
+          limit ${limit}
+          for update of m, o skip locked`;
+        const exhausted = stuck.filter((r) => r.attempt_count >= maxRequeues).map((r) => r.id);
+        const retry = stuck.filter((r) => r.attempt_count < maxRequeues).map((r) => r.outbox_id);
+        if (exhausted.length > 0) {
+          await tx`
+            update public.media
+            set status = 'failed', failure_code = 'processing_timeout'
+            where id = any(${pgArray(exhausted)}::uuid[])`;
+        }
+        if (retry.length > 0) {
+          await tx`
+            update public.job_outbox
+            set processed_at = null, available_at = now(), attempt_count = attempt_count + 1,
+                last_error = 'requeued: media stuck in processing'
+            where id = any(${pgArray(retry)}::uuid[])`;
+        }
+        return { requeued: retry.length, failed: exhausted.length };
       });
     },
 

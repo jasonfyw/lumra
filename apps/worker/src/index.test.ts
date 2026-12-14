@@ -433,6 +433,8 @@ describe('scheduled outbox relay', () => {
         expireDue: vi.fn(async () => []),
         failStalled: vi.fn(async () => 0),
       }) as unknown as ReturnType<Services['archiveRepo']>;
+    const requeueStuck = vi.fn(async () => ({ requeued: 2, failed: 1 }));
+    services.mediaRepo = () => ({ requeueStuck }) as unknown as ReturnType<Services['mediaRepo']>;
     const w = createWorker({
       createServices: () => services,
       now: () => Date.parse('2026-11-11T12:00:00Z'),
@@ -458,12 +460,26 @@ describe('scheduled outbox relay', () => {
       galleries: 0,
       purged: 0,
     });
+    // Media whose queue message was lost is re-enqueued on the same tick (T13).
+    expect(requeueStuck).toHaveBeenCalledWith({
+      staleBefore: new Date('2026-11-11T11:30:00Z'),
+      maxRequeues: 5,
+      limit: 200,
+    });
+    expect(events().find((e) => e.msg === 'media reconcile finished')).toMatchObject({
+      requeued: 2,
+      failed: 1,
+    });
   });
 
   it('runs the archive sweep on the same 15-minute tick (T25), even if the deletion sweep fails', async () => {
     const { services, outbox, close } = fakeServices(1);
     const repo = { expireDue: vi.fn(async () => []), failStalled: vi.fn(async () => 0) };
     services.archiveRepo = () => repo as unknown as ReturnType<Services['archiveRepo']>;
+    services.mediaRepo = () =>
+      ({ requeueStuck: vi.fn(async () => ({ requeued: 0, failed: 0 })) }) as unknown as ReturnType<
+        Services['mediaRepo']
+      >;
     services.deletionRepo = () =>
       ({
         expireGuestDrafts: vi.fn(async () => []),

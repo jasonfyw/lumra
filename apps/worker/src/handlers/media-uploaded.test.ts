@@ -84,6 +84,10 @@ class FakeRepo implements MediaPipelineRepository {
     return { status: 'committed', staleObjectKeys: stale };
   }
 
+  async requeueStuck() {
+    return { requeued: 0, failed: 0 };
+  }
+
   async markFailed(_id: string, code: Parameters<MediaPipelineRepository['markFailed']>[1]) {
     if (this.row.deleted || !['uploaded', 'processing'].includes(this.row.status)) return false;
     this.row.status = 'failed';

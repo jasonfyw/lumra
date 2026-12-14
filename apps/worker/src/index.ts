@@ -18,6 +18,7 @@ import { handleEmailSend } from './handlers/email';
 import { runMeterExport, stripeMeterSender } from './handlers/meter-export';
 import { sweepArchives } from './handlers/archive-sweep';
 import { sweepExpiredGuestDrafts } from './handlers/guest-drafts';
+import { reconcileStuckMedia } from './handlers/media-reconcile';
 import { handleMediaUploaded } from './handlers/media-uploaded';
 import { runStorageAccrual } from './handlers/metering';
 import { purgeGallery, purgeMedia, sweepDeletions, type PurgeDeps } from './handlers/purge';
@@ -494,6 +495,17 @@ export function createWorker(options: WorkerOptions = {}) {
     });
   }
 
+  /** Re-enqueues media whose `media.uploaded` message was lost (T13); fails it after 5 tries. */
+  async function mediaReconcileTick(services: Services, log: Logger): Promise<void> {
+    const timings: StepTimings = {};
+    const result = await reconcileStuckMedia({
+      repo: bounded(services.mediaRepo(), 'db', DEADLINES.dbStepMs, { timings }),
+      log,
+      now,
+    });
+    log.info('media reconcile finished', { ...result, steps: timings });
+  }
+
   async function archiveSweepTick(env: Env, services: Services, log: Logger): Promise<void> {
     const timings: StepTimings = {};
     const result = await sweepArchives({
@@ -666,6 +678,13 @@ export function createWorker(options: WorkerOptions = {}) {
             await archiveSweepTick(env, services, log);
           } catch (error) {
             log.error('archive sweep failed', { err: error });
+            Sentry.captureException(error);
+            firstError ??= error;
+          }
+          try {
+            await mediaReconcileTick(services, log);
+          } catch (error) {
+            log.error('media reconcile failed', { err: error });
             Sentry.captureException(error);
             firstError ??= error;
           }

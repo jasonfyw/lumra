@@ -175,7 +175,19 @@ invocation.
    ```
 
 4. Stuck media: `select status, count(*) from public.media where status in ('uploaded','processing')
-and updated_at < now() - interval '30 minutes' group by 1;` (T13 re-enqueues these).
+and updated_at < now() - interval '30 minutes' group by 1;` (the stuck-media reconciler below
+   re-enqueues these; anything older than 30 minutes means it is not running).
+
+**Stuck-media reconciler** (every 15 minutes, `media reconcile finished` / `reconciled stuck media`
+in worker logs): media still `uploaded`/`processing` for `MEDIA_RECONCILE.staleAfterMs` (30 min,
+longer than the 15 min queue back-off; `markProcessing` refreshes `updated_at` on every retry)
+whose `media.uploaded` outbox row is already published has lost its queue message (all 5 retries
+used up and parked in the consumer-less DLQ, e.g. `processor_busy` during a large bulk upload).
+The reconciler resets that outbox row (`processed_at = null`, `attempt_count + 1`) so the
+every-minute relay publishes it again. After `maxRequeues` (5) it marks the media `failed` with
+`processing_timeout` instead of looping. Before it existed (incident 2026-12-14: gallery
+`9i8YPQn5`, 75 media stuck since 2026-11-20 across 4 galleries) such media stayed in `processing`
+forever; re-enqueue one by hand with the SQL under Mitigate.
 
 **Mitigate**
 
