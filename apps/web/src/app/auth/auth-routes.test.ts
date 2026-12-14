@@ -196,6 +196,21 @@ describe('auth server actions', () => {
     expect(expired.error).toMatch(/incorrect or has expired/);
   });
 
+  it('blames our side, not the address, when Supabase fails to send (SMTP 5xx)', async () => {
+    auth.signInWithOtp.mockResolvedValue({
+      error: { status: 500, code: 'unexpected_failure', message: 'Error sending magic link email' },
+    });
+    const failed = await sendOtpAction(state, form({ email: 'a@b.co' }));
+    expect(failed.step).toBe('email');
+    expect(failed.error).toMatch(/problem on our side/);
+    expect(failed.error).not.toMatch(/Check the address/);
+    expect(failed.error).not.toContain('Error sending');
+    auth.signInWithOtp.mockResolvedValue({ error: { status: 400, code: 'email_address_invalid' } });
+    expect((await sendOtpAction(state, form({ email: 'a@b.co' }))).error).toMatch(
+      /Check the address/,
+    );
+  });
+
   it('redirects to the claim step after a successful verify', async () => {
     auth.verifyOtp.mockResolvedValue({ error: null });
     await expect(
